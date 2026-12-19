@@ -1,0 +1,587 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: ABC Motors Gold catalog for two verified snapshots. No S3 writes or crawlers.
+
+Parameters:
+  SourceBucketName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: BucketName output of automobile-storage.
+  Day1Attempt:
+    Type: String
+    AllowedPattern: '^day1/[0-9a-f]{32}$'
+    Description: Exact attempt from control/day1/verified.json, checked against its Gold report.
+  Day2Attempt:
+    Type: String
+    AllowedPattern: '^day2/[0-9a-f]{32}$'
+    Description: Exact attempt from control/day2/verified.json, checked against its Gold report.
+
+Resources:
+  GoldDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: abc_motors_gold
+        Description: Verified full snapshots. Filter and join by snapshot_day.
+
+  # Keep partition columns aligned with the Gold Parquet schemas.
+  # Each partition reads exactly one attempt. Never crawl the table root.
+  DimDate:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableInput:
+        Name: dim_date
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          EXTERNAL: 'TRUE'
+          classification: parquet
+        PartitionKeys:
+          - {Name: snapshot_day, Type: string}
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_date/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: date_key, Type: 'bigint'}
+            - {Name: full_date, Type: 'date'}
+            - {Name: day, Type: 'bigint'}
+            - {Name: month, Type: 'bigint'}
+            - {Name: quarter, Type: 'bigint'}
+            - {Name: year, Type: 'bigint'}
+            - {Name: week, Type: 'bigint'}
+            - {Name: day_name, Type: 'string'}
+
+  DimDateDay1:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref DimDate
+      PartitionInput:
+        Values: ['day1']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_date/${Day1Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: date_key, Type: 'bigint'}
+            - {Name: full_date, Type: 'date'}
+            - {Name: day, Type: 'bigint'}
+            - {Name: month, Type: 'bigint'}
+            - {Name: quarter, Type: 'bigint'}
+            - {Name: year, Type: 'bigint'}
+            - {Name: week, Type: 'bigint'}
+            - {Name: day_name, Type: 'string'}
+
+  DimDateDay2:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref DimDate
+      PartitionInput:
+        Values: ['day2']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_date/${Day2Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: date_key, Type: 'bigint'}
+            - {Name: full_date, Type: 'date'}
+            - {Name: day, Type: 'bigint'}
+            - {Name: month, Type: 'bigint'}
+            - {Name: quarter, Type: 'bigint'}
+            - {Name: year, Type: 'bigint'}
+            - {Name: week, Type: 'bigint'}
+            - {Name: day_name, Type: 'string'}
+
+  DimVehicle:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableInput:
+        Name: dim_vehicle
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          EXTERNAL: 'TRUE'
+          classification: parquet
+        PartitionKeys:
+          - {Name: snapshot_day, Type: string}
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_vehicle/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: vehicle_key, Type: 'string'}
+            - {Name: vin, Type: 'string'}
+            - {Name: model_code, Type: 'string'}
+            - {Name: model_name, Type: 'string'}
+            - {Name: variant, Type: 'string'}
+            - {Name: body_type, Type: 'string'}
+            - {Name: engine_type, Type: 'string'}
+            - {Name: fuel_type, Type: 'string'}
+            - {Name: model_year, Type: 'bigint'}
+
+  DimVehicleDay1:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref DimVehicle
+      PartitionInput:
+        Values: ['day1']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_vehicle/${Day1Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: vehicle_key, Type: 'string'}
+            - {Name: vin, Type: 'string'}
+            - {Name: model_code, Type: 'string'}
+            - {Name: model_name, Type: 'string'}
+            - {Name: variant, Type: 'string'}
+            - {Name: body_type, Type: 'string'}
+            - {Name: engine_type, Type: 'string'}
+            - {Name: fuel_type, Type: 'string'}
+            - {Name: model_year, Type: 'bigint'}
+
+  DimVehicleDay2:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref DimVehicle
+      PartitionInput:
+        Values: ['day2']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_vehicle/${Day2Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: vehicle_key, Type: 'string'}
+            - {Name: vin, Type: 'string'}
+            - {Name: model_code, Type: 'string'}
+            - {Name: model_name, Type: 'string'}
+            - {Name: variant, Type: 'string'}
+            - {Name: body_type, Type: 'string'}
+            - {Name: engine_type, Type: 'string'}
+            - {Name: fuel_type, Type: 'string'}
+            - {Name: model_year, Type: 'bigint'}
+
+  DimPlant:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableInput:
+        Name: dim_plant
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          EXTERNAL: 'TRUE'
+          classification: parquet
+        PartitionKeys:
+          - {Name: snapshot_day, Type: string}
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_plant/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: plant_key, Type: 'string'}
+            - {Name: plant_code, Type: 'string'}
+            - {Name: plant_name, Type: 'string'}
+            - {Name: city, Type: 'string'}
+            - {Name: state, Type: 'string'}
+            - {Name: country, Type: 'string'}
+            - {Name: daily_capacity_units, Type: 'bigint'}
+
+  DimPlantDay1:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref DimPlant
+      PartitionInput:
+        Values: ['day1']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_plant/${Day1Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: plant_key, Type: 'string'}
+            - {Name: plant_code, Type: 'string'}
+            - {Name: plant_name, Type: 'string'}
+            - {Name: city, Type: 'string'}
+            - {Name: state, Type: 'string'}
+            - {Name: country, Type: 'string'}
+            - {Name: daily_capacity_units, Type: 'bigint'}
+
+  DimPlantDay2:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref DimPlant
+      PartitionInput:
+        Values: ['day2']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_plant/${Day2Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: plant_key, Type: 'string'}
+            - {Name: plant_code, Type: 'string'}
+            - {Name: plant_name, Type: 'string'}
+            - {Name: city, Type: 'string'}
+            - {Name: state, Type: 'string'}
+            - {Name: country, Type: 'string'}
+            - {Name: daily_capacity_units, Type: 'bigint'}
+
+  DimDealer:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableInput:
+        Name: dim_dealer
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          EXTERNAL: 'TRUE'
+          classification: parquet
+        PartitionKeys:
+          - {Name: snapshot_day, Type: string}
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_dealer/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: dealer_key, Type: 'string'}
+            - {Name: dealer_code, Type: 'string'}
+            - {Name: dealer_name, Type: 'string'}
+            - {Name: region, Type: 'string'}
+            - {Name: city, Type: 'string'}
+            - {Name: state, Type: 'string'}
+
+  DimDealerDay1:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref DimDealer
+      PartitionInput:
+        Values: ['day1']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_dealer/${Day1Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: dealer_key, Type: 'string'}
+            - {Name: dealer_code, Type: 'string'}
+            - {Name: dealer_name, Type: 'string'}
+            - {Name: region, Type: 'string'}
+            - {Name: city, Type: 'string'}
+            - {Name: state, Type: 'string'}
+
+  DimDealerDay2:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref DimDealer
+      PartitionInput:
+        Values: ['day2']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_dealer/${Day2Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: dealer_key, Type: 'string'}
+            - {Name: dealer_code, Type: 'string'}
+            - {Name: dealer_name, Type: 'string'}
+            - {Name: region, Type: 'string'}
+            - {Name: city, Type: 'string'}
+            - {Name: state, Type: 'string'}
+
+  DimDefect:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableInput:
+        Name: dim_defect
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          EXTERNAL: 'TRUE'
+          classification: parquet
+        PartitionKeys:
+          - {Name: snapshot_day, Type: string}
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_defect/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: defect_key, Type: 'string'}
+            - {Name: defect_code, Type: 'string'}
+            - {Name: defect_category, Type: 'string'}
+            - {Name: severity, Type: 'string'}
+            - {Name: defect_description, Type: 'string'}
+
+  DimDefectDay1:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref DimDefect
+      PartitionInput:
+        Values: ['day1']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_defect/${Day1Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: defect_key, Type: 'string'}
+            - {Name: defect_code, Type: 'string'}
+            - {Name: defect_category, Type: 'string'}
+            - {Name: severity, Type: 'string'}
+            - {Name: defect_description, Type: 'string'}
+
+  DimDefectDay2:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref DimDefect
+      PartitionInput:
+        Values: ['day2']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/dim_defect/${Day2Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: defect_key, Type: 'string'}
+            - {Name: defect_code, Type: 'string'}
+            - {Name: defect_category, Type: 'string'}
+            - {Name: severity, Type: 'string'}
+            - {Name: defect_description, Type: 'string'}
+
+  FactProduction:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableInput:
+        Name: fact_production
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          EXTERNAL: 'TRUE'
+          classification: parquet
+        PartitionKeys:
+          - {Name: snapshot_day, Type: string}
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/fact_production/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: production_order_id, Type: 'string'}
+            - {Name: vin, Type: 'string'}
+            - {Name: date_key, Type: 'bigint'}
+            - {Name: vehicle_key, Type: 'string'}
+            - {Name: plant_key, Type: 'string'}
+            - {Name: defect_key, Type: 'string'}
+            - {Name: units_produced, Type: 'bigint'}
+            - {Name: actual_hours, Type: 'decimal(18,2)'}
+            - {Name: rework_hours, Type: 'decimal(18,2)'}
+            - {Name: defect_count, Type: 'bigint'}
+            - {Name: first_pass_flag, Type: 'bigint'}
+            - {Name: cycle_hours, Type: 'double'}
+            - {Name: batch_id, Type: 'string'}
+
+  FactProductionDay1:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref FactProduction
+      PartitionInput:
+        Values: ['day1']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/fact_production/${Day1Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: production_order_id, Type: 'string'}
+            - {Name: vin, Type: 'string'}
+            - {Name: date_key, Type: 'bigint'}
+            - {Name: vehicle_key, Type: 'string'}
+            - {Name: plant_key, Type: 'string'}
+            - {Name: defect_key, Type: 'string'}
+            - {Name: units_produced, Type: 'bigint'}
+            - {Name: actual_hours, Type: 'decimal(18,2)'}
+            - {Name: rework_hours, Type: 'decimal(18,2)'}
+            - {Name: defect_count, Type: 'bigint'}
+            - {Name: first_pass_flag, Type: 'bigint'}
+            - {Name: cycle_hours, Type: 'double'}
+            - {Name: batch_id, Type: 'string'}
+
+  FactProductionDay2:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref FactProduction
+      PartitionInput:
+        Values: ['day2']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/fact_production/${Day2Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: production_order_id, Type: 'string'}
+            - {Name: vin, Type: 'string'}
+            - {Name: date_key, Type: 'bigint'}
+            - {Name: vehicle_key, Type: 'string'}
+            - {Name: plant_key, Type: 'string'}
+            - {Name: defect_key, Type: 'string'}
+            - {Name: units_produced, Type: 'bigint'}
+            - {Name: actual_hours, Type: 'decimal(18,2)'}
+            - {Name: rework_hours, Type: 'decimal(18,2)'}
+            - {Name: defect_count, Type: 'bigint'}
+            - {Name: first_pass_flag, Type: 'bigint'}
+            - {Name: cycle_hours, Type: 'double'}
+            - {Name: batch_id, Type: 'string'}
+
+  FactSales:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableInput:
+        Name: fact_sales
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          EXTERNAL: 'TRUE'
+          classification: parquet
+        PartitionKeys:
+          - {Name: snapshot_day, Type: string}
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/fact_sales/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: invoice_id, Type: 'string'}
+            - {Name: invoice_line_no, Type: 'bigint'}
+            - {Name: vin, Type: 'string'}
+            - {Name: date_key, Type: 'bigint'}
+            - {Name: vehicle_key, Type: 'string'}
+            - {Name: dealer_key, Type: 'string'}
+            - {Name: units_sold, Type: 'bigint'}
+            - {Name: currency, Type: 'string'}
+            - {Name: gross_amount, Type: 'decimal(18,2)'}
+            - {Name: discount_amount, Type: 'decimal(18,2)'}
+            - {Name: net_sales_amount, Type: 'decimal(18,2)'}
+            - {Name: lead_days, Type: 'bigint'}
+            - {Name: batch_id, Type: 'string'}
+
+  FactSalesDay1:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref FactSales
+      PartitionInput:
+        Values: ['day1']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/fact_sales/${Day1Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: invoice_id, Type: 'string'}
+            - {Name: invoice_line_no, Type: 'bigint'}
+            - {Name: vin, Type: 'string'}
+            - {Name: date_key, Type: 'bigint'}
+            - {Name: vehicle_key, Type: 'string'}
+            - {Name: dealer_key, Type: 'string'}
+            - {Name: units_sold, Type: 'bigint'}
+            - {Name: currency, Type: 'string'}
+            - {Name: gross_amount, Type: 'decimal(18,2)'}
+            - {Name: discount_amount, Type: 'decimal(18,2)'}
+            - {Name: net_sales_amount, Type: 'decimal(18,2)'}
+            - {Name: lead_days, Type: 'bigint'}
+            - {Name: batch_id, Type: 'string'}
+
+  FactSalesDay2:
+    Type: AWS::Glue::Partition
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref GoldDatabase
+      TableName: !Ref FactSales
+      PartitionInput:
+        Values: ['day2']
+        StorageDescriptor:
+          Location: !Sub 's3://${SourceBucketName}/gold/fact_sales/${Day2Attempt}/'
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe
+          Columns:
+            - {Name: invoice_id, Type: 'string'}
+            - {Name: invoice_line_no, Type: 'bigint'}
+            - {Name: vin, Type: 'string'}
+            - {Name: date_key, Type: 'bigint'}
+            - {Name: vehicle_key, Type: 'string'}
+            - {Name: dealer_key, Type: 'string'}
+            - {Name: units_sold, Type: 'bigint'}
+            - {Name: currency, Type: 'string'}
+            - {Name: gross_amount, Type: 'decimal(18,2)'}
+            - {Name: discount_amount, Type: 'decimal(18,2)'}
+            - {Name: net_sales_amount, Type: 'decimal(18,2)'}
+            - {Name: lead_days, Type: 'bigint'}
+            - {Name: batch_id, Type: 'string'}
+
+Outputs:
+  DatabaseName:
+    Value: !Ref GoldDatabase
+  RegisteredSnapshots:
+    Value: 'day1,day2'
