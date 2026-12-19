@@ -1,0 +1,102 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Monitor ABC Motors deliveries and workflow failures without enabling intake.
+Parameters:
+  ManifestQueueName:
+    Type: String
+  DeadLetterQueueName:
+    Type: String
+  IntakeFunctionName:
+    Type: String
+  WorkflowArn:
+    Type: String
+Resources:
+  DeadLetterMessages:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Investigate failed deliveries before redriving.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !Ref DeadLetterQueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      TreatMissingData: notBreaching
+  OldManifest:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Manifest waiting at least 15 minutes. Expected while polling is disabled.
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+        - Name: QueueName
+          Value: !Ref ManifestQueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 900
+      TreatMissingData: notBreaching
+  IntakeErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Inspect intake logs and delivery failures.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref IntakeFunctionName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      TreatMissingData: notBreaching
+  WorkflowFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Check execution history before retrying the batch.
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !Ref WorkflowArn
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      TreatMissingData: notBreaching
+  WorkflowTimedOut:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Check execution history before retrying the batch.
+      Namespace: AWS/States
+      MetricName: ExecutionsTimedOut
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !Ref WorkflowArn
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      TreatMissingData: notBreaching
+  WorkflowAborted:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Check execution history before retrying the batch.
+      Namespace: AWS/States
+      MetricName: ExecutionsAborted
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !Ref WorkflowArn
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      TreatMissingData: notBreaching
