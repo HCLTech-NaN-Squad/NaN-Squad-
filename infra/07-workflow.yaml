@@ -1,0 +1,172 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: ABC Motors Standard workflow for a single Bronze manifest.
+Parameters:
+  SourceBucketName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+  CommitCodeVersion:
+    Type: String
+    MinLength: 1
+    Description: S3 version ID of scripts/commit.zip
+  ReadinessFunctionArn:
+    Type: String
+  SilverJobName:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9_-]+$'
+  GoldJobName:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9_-]+$'
+  WorkflowName:
+    Type: String
+    Default: automobile-pipeline
+    AllowedPattern: '^[a-zA-Z0-9_-]{1,80}$'
+
+Resources:
+  CommitLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 7
+
+  CommitRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: PublishVerifiedBatch
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${SourceBucketName}/control/day*/*/gold.json'
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::${SourceBucketName}/control/day1/verified.json'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${SourceBucketName}/control/day2/verified.json'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${SourceBucketName}/control/day3/verified.json'
+              # Required to distinguish missing markers from access failures.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${SourceBucketName}'
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt CommitLogs.Arn
+
+  CommitFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: handler.gate
+      Role: !GetAtt CommitRole.Arn
+      Timeout: 30
+      Code:
+        S3Bucket: !Ref SourceBucketName
+        S3Key: scripts/commit.zip
+        S3ObjectVersion: !Ref CommitCodeVersion
+      Environment:
+        Variables:
+          BUCKET: !Ref SourceBucketName
+      LoggingConfig:
+        LogGroup: !Ref CommitLogs
+
+  WorkflowRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: states.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnEquals:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${WorkflowName}'
+      Policies:
+        - PolicyName: RunBatch
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: [!Ref ReadinessFunctionArn, !GetAtt CommitFunction.Arn]
+              - Effect: Allow
+                Action: [glue:StartJobRun, glue:GetJobRun, glue:GetJobRuns, glue:BatchStopJobRun]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:job/${SilverJobName}'
+                  - !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:job/${GoldJobName}'
+
+  Pipeline:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Ref WorkflowName
+      StateMachineType: STANDARD
+      RoleArn: !GetAtt WorkflowRole.Arn
+      Definition:
+        StartAt: CheckDelivery
+        TimeoutSeconds: 5400
+        States:
+          CheckDelivery:
+            Type: Task
+            Resource: !Ref ReadinessFunctionArn
+            Retry:
+              - ErrorEquals: [WaitingForPreviousBatch]
+                IntervalSeconds: 60
+                BackoffRate: 1
+                MaxAttempts: 60
+              - ErrorEquals: [Lambda.ServiceException, Lambda.AWSLambdaException, Lambda.SdkClientException, Lambda.TooManyRequestsException]
+                IntervalSeconds: 2
+                MaxAttempts: 3
+            Next: AlreadyVerified
+          AlreadyVerified:
+            Type: Choice
+            Choices:
+              - Variable: $.replay
+                BooleanEquals: true
+                Next: SkipReplay
+            Default: Silver
+          SkipReplay:
+            Type: Succeed
+          Silver:
+            Type: Task
+            Resource: arn:aws:states:::glue:startJobRun.sync
+            Parameters:
+              JobName: !Ref SilverJobName
+              Arguments:
+                '--batch.$': $.batch
+                '--attempt.$': $.attempt
+                '--digest.$': $.digest
+            ResultPath: $.silverRun
+            Next: Gold
+          Gold:
+            Type: Task
+            Resource: arn:aws:states:::glue:startJobRun.sync
+            Parameters:
+              JobName: !Ref GoldJobName
+              Arguments:
+                '--batch.$': $.batch
+                '--attempt.$': $.attempt
+                '--digest.$': $.digest
+            ResultPath: $.goldRun
+            Next: PublishVerifiedBatch
+          PublishVerifiedBatch:
+            Type: Task
+            Resource: !GetAtt CommitFunction.Arn
+            Retry:
+              - ErrorEquals: [Lambda.ServiceException, Lambda.AWSLambdaException, Lambda.SdkClientException, Lambda.TooManyRequestsException]
+                IntervalSeconds: 2
+                MaxAttempts: 3
+            End: true
+
+Outputs:
+  WorkflowArn:
+    Value: !Ref Pipeline
+  CommitFunctionArn:
+    Value: !GetAtt CommitFunction.Arn
