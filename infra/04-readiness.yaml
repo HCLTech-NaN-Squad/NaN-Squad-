@@ -1,0 +1,79 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Read-only verification of ABC Motors Bronze deliveries before Silver processing.
+Parameters:
+  SourceBucketName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+  CodeVersion:
+    Type: String
+    MinLength: 1
+    Description: Version ID of scripts/readiness.zip in the versioned source bucket.
+
+Resources:
+  ReadinessLogs:
+    Type: AWS::Logs::LogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Record readiness decisions.
+        must: [Avoid raw records]
+    Properties:
+      RetentionInDays: 7
+
+  ReadinessRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Verify deliveries without changing Bronze or publishing snapshots.
+        must: [Read only source data and verification markers]
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CheckDelivery
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::${SourceBucketName}/bronze/*'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${SourceBucketName}/control/day*/verified.json'
+              # Missing markers must return NoSuchKey instead of AccessDenied.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${SourceBucketName}'
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt ReadinessLogs.Arn
+
+  ReadinessFunction:
+    Type: AWS::Lambda::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stop incomplete or out-of-order deliveries before Glue starts.
+        must: [Pin deployment artifacts by S3 version, Keep queue polling separate]
+    Properties:
+      Runtime: python3.13
+      Handler: lakehouse.readiness.handler
+      Role: !GetAtt ReadinessRole.Arn
+      Code:
+        S3Bucket: !Ref SourceBucketName
+        S3Key: scripts/readiness.zip
+        S3ObjectVersion: !Ref CodeVersion
+      MemorySize: 256
+      Timeout: 30
+      Environment:
+        Variables:
+          BUCKET: !Ref SourceBucketName
+      LoggingConfig:
+        LogGroup: !Ref ReadinessLogs
+
+Outputs:
+  ReadinessFunctionArn:
+    Value: !GetAtt ReadinessFunction.Arn
+  ReadinessLogGroup:
+    Value: !Ref ReadinessLogs
