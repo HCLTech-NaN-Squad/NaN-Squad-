@@ -1,0 +1,81 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Receive ABC Motors S3 manifest events and isolate failed deliveries.
+
+Parameters:
+  SourceBucketName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+
+Resources:
+
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keep failed intake messages available for investigation.
+        must: [Retain longer than the source queue]
+
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  ManifestQueue:
+    Type: AWS::SQS::Queue
+
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Buffer manifest notifications for Lambda intake.
+        must: [Use a standard queue for direct S3 notifications]
+
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 345600
+      VisibilityTimeout: 180
+
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  ManifestQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allow the designated S3 bucket to send events.
+        must: [Restrict by source bucket and project]
+
+    Properties:
+      Queues:
+        - !Ref ManifestQueue
+
+      PolicyDocument:
+        Version: '2012-10-17'
+
+        Statement:
+          - Sid: AllowBucketNotifications
+            Effect: Allow
+
+            Principal:
+              Service: s3.amazonaws.com
+
+            Action: sqs:SendMessage
+            Resource: !GetAtt ManifestQueue.Arn
+
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:s3:::${SourceBucketName}'
+
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+Outputs:
+
+  ManifestQueueArn:
+    Value: !GetAtt ManifestQueue.Arn
+
+  ManifestQueueUrl:
+    Value: !Ref ManifestQueue
+
+  DeadLetterQueueUrl:
+    Value: !Ref DeadLetterQueue

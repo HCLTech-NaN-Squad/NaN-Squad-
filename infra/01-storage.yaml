@@ -1,0 +1,105 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private, versioned S3 storage for the ABC Motors data lakehouse.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: hackathon
+    AllowedValues: [hackathon, dev, prod]
+
+  ManifestQueueArn:
+    Type: String
+    Default: ''
+    Description: Leave empty on initial creation. Use the queue stack output after deployment.
+    AllowedPattern: '^$|^arn:aws:sqs:[a-z0-9-]+:[0-9]{12}:[a-zA-Z0-9_-]+$'
+
+Conditions:
+  EnableManifestNotifications: !Not [!Equals [!Ref ManifestQueueArn, '']]
+
+Resources:
+  LakeBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Preserve original deliveries and verified snapshots.
+        must: [Keep access private, Preserve object versions]
+
+    Properties:
+      NotificationConfiguration: !If
+        - EnableManifestNotifications
+        - QueueConfigurations:
+            - Event: 's3:ObjectCreated:*'
+              Queue: !Ref ManifestQueueArn
+              Filter:
+                S3Key:
+                  Rules:
+                    - Name: prefix
+                      Value: bronze/
+                    - Name: suffix
+                      Value: /manifest.json
+        - !Ref AWS::NoValue
+
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+      VersioningConfiguration:
+        Status: Enabled
+
+      Tags:
+        - Key: Project
+          Value: ABC-Motors
+        - Key: Environment
+          Value: !Ref Environment
+
+  LakeBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Require encrypted transport for the bucket and its objects.
+        must: [Deny insecure transport]
+
+    Properties:
+      Bucket: !Ref LakeBucket
+
+      PolicyDocument:
+        Version: '2012-10-17'
+
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+
+            Resource:
+              - !GetAtt LakeBucket.Arn
+              - !Sub '${LakeBucket.Arn}/*'
+
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+Outputs:
+  BucketName:
+    Value: !Ref LakeBucket
+
+  BucketArn:
+    Value: !GetAtt LakeBucket.Arn
+
+  BronzeUri:
+    Value: !Sub 's3://${LakeBucket}/bronze/'
