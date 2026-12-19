@@ -1,0 +1,32 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Dedicated Athena workgroup for ABC Motors Gold snapshot queries.
+
+Parameters:
+  SourceBucketName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: BucketName output of automobile-storage.
+
+Resources:
+  AnalyticsWorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: abc-motors
+      Description: Production, sales and snapshot comparisons for abc_motors_gold.
+      State: ENABLED
+      RecursiveDeleteOption: false
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: true
+        BytesScannedCutoffPerQuery: 104857600
+        ResultConfiguration:
+          OutputLocation: !Sub 's3://${SourceBucketName}/athena-results/abc-motors/'
+          ExpectedBucketOwner: !Ref AWS::AccountId
+          EncryptionConfiguration:
+            EncryptionOption: SSE_S3
+
+Outputs:
+  WorkGroupName:
+    Value: !Ref AnalyticsWorkGroup
+  ResultLocation:
+    Value: !Sub 's3://${SourceBucketName}/athena-results/abc-motors/'
